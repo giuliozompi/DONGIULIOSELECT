@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cheeseMilkCompositionSchema } from '@shared/editorial';
-import { cheeseMilkLabels, cheeseMilkText, cheeseMilkTypes, resolveCheeseMilk, type CheeseMilk, type CheeseMilkResult } from '@shared/editorial-cheese-milk';
+import { cheeseMilkLabels, cheeseMilkText, cheeseMilkTypes, resolveCheeseMilk, type CheeseMilk, type CheeseMilkMode, type CheeseMilkResult } from '@shared/editorial-cheese-milk';
 
 export type MilkCompositionDraft = { type: CheeseMilk; percentage?: string | number }[];
 
@@ -12,7 +12,9 @@ export function milkCompositionForSave(value?: MilkCompositionDraft) {
   }) : undefined;
 }
 
-export default function CheeseMilkEditor({ value = [], detected, disabled, onChange }: {
+export default function CheeseMilkEditor({ value = [], detected, mode, onModeChange, disabled, onChange }: {
+  mode?: CheeseMilkMode;
+  onModeChange: (mode: CheeseMilkMode | undefined) => void;
   value?: MilkCompositionDraft;
   detected: CheeseMilkResult;
   disabled: boolean;
@@ -20,7 +22,12 @@ export default function CheeseMilkEditor({ value = [], detected, disabled, onCha
 }) {
   const manual = value.length > 0;
   const validated = manual ? cheeseMilkCompositionSchema.safeParse(milkCompositionForSave(value)) : undefined;
-  const preview = validated?.success ? resolveCheeseMilk({ milkComposition: validated.data }) : detected;
+  const matchingText = detected.status === 'known' && (!manual ||
+    (detected.types.length === value.length && detected.types.every(type => value.some(item => item.type === type))));
+  const effectiveMode = mode ?? (matchingText && detected.status === 'known' ? detected.mode : undefined);
+  const preview = validated?.success ? resolveCheeseMilk({ milkComposition: validated.data, milkMode: effectiveMode })
+    : detected.status === 'known' && mode ? { ...detected, mode } : detected;
+  const variantShares = effectiveMode === 'variants' && value.some(item => String(item.percentage ?? '').trim() !== '');
   const hint = detected.status === 'review' ? 'В тексте указаны варианты или противоречивые сведения.' :
     detected.status === 'unknown' ? 'В описании и характеристиках вид молока не уточнён.' : '';
 
@@ -33,10 +40,24 @@ export default function CheeseMilkEditor({ value = [], detected, disabled, onCha
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs">По тексту: {cheeseMilkText(detected)}{hint && ` · ${hint}`}</p>
-        {manual ? <Button type="button" size="sm" variant="outline" onClick={() => onChange(undefined)}>Вернуть автоопределение</Button> :
+        {manual ? <Button type="button" size="sm" variant="outline" onClick={() => { onChange(undefined); onModeChange(undefined); }}>Вернуть автоопределение</Button> :
           detected.status === 'known' && <Button type="button" size="sm" variant="outline"
             onClick={() => onChange(detected.types.map(type => ({ type })))}>Взять виды из текста</Button>}
       </div>
+      <label className="block space-y-1">
+        <span>Соотношение видов молока</span>
+        <select data-testid="ed-milk-mode" className="block min-h-11 w-full rounded border bg-white px-2"
+          value={mode ?? 'auto'} onChange={event => {
+            const next = event.target.value as CheeseMilkMode | 'auto';
+            onModeChange(next === 'auto' ? undefined : next);
+          }}>
+          <option value="auto">По тексту (автоматически)</option>
+          <option value="mixed">Смесь молока в одном сыре</option>
+          <option value="variants">Отдельные варианты сыра из разного молока</option>
+          <option value="unspecified">Требует уточнения редактором</option>
+        </select>
+      </label>
+      {effectiveMode === 'variants' && <p className="text-xs">Это разные варианты сыра, а не смесь. Общие проценты состава не применяются. Ранее введённые доли сохранены: очистите их перед сохранением.</p>}
       <div className="grid gap-2 sm:grid-cols-2">
         {cheeseMilkTypes.map(type => {
           const item = value.find(item => item.type === type);
@@ -49,7 +70,7 @@ export default function CheeseMilkEditor({ value = [], detected, disabled, onCha
                 }} />
                 {cheeseMilkLabels[type]}
               </label>
-              {item && <Input type="text" inputMode="decimal" maxLength={6} placeholder="—" className="h-8 w-20 shrink-0"
+              {item && (effectiveMode !== 'variants' || item.percentage !== undefined && item.percentage !== '') && <Input type="text" inputMode="decimal" maxLength={6} placeholder="—" className="h-8 w-20 shrink-0"
                 aria-label={`Доля (${cheeseMilkLabels[type]} молоко), %`} aria-invalid={validated?.success === false}
                 data-testid={`ed-milk-percentage-${type}`} value={item.percentage ?? ''}
                 onChange={event => onChange(value.map(item => item.type === type ? { ...item, percentage: event.target.value } : item))} />}
@@ -58,7 +79,7 @@ export default function CheeseMilkEditor({ value = [], detected, disabled, onCha
         })}
       </div>
       <div data-testid="editorial-milk-summary" aria-live="polite">
-        {validated?.success === false ?
+        {variantShares ? <p className="text-xs text-red-800">Для отдельных вариантов не указывайте общие доли смеси.</p> : validated?.success === false ?
           <p className="text-xs text-red-800">{validated.error.issues[0].message}</p> :
           <strong>Вид молока: {cheeseMilkText(preview)}</strong>}
       </div>

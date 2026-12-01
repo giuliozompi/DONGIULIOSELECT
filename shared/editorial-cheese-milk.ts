@@ -4,8 +4,9 @@ export const cheeseMilkLabels: Record<CheeseMilk, string> = {
   cow: 'коровье', goat: 'козье', sheep: 'овечье', donkey: 'ослиное', mare: 'кобылье', buffalo: 'буйволиное',
 };
 export type CheeseMilkComponent = { type: CheeseMilk; percentage?: number };
+export type CheeseMilkMode = 'mixed' | 'variants' | 'unspecified';
 export type CheeseMilkResult =
-  | { status: 'known'; types: CheeseMilk[]; composition?: CheeseMilkComponent[] }
+  | { status: 'known'; types: CheeseMilk[]; composition?: CheeseMilkComponent[]; mode?: CheeseMilkMode }
   | { status: 'unknown' | 'review'; types: [] };
 
 const animals: Record<CheeseMilk, string> = {
@@ -29,7 +30,7 @@ const animalPatterns = (Object.entries(animals) as [CheeseMilk, string][]).map((
 const variable = /(?:^|[\s(])(?:или|либо|иногда|изредка|реже|вместо|возможн[а-я]*|допустим[а-я]*|допуска[а-я]*|альтернатив[а-я]*|вариант[а-я]*|разновидност[а-я]*|or|either|sometimes|instead|optional(?:ly)?|variants?|alternativ\w*|oppure|talvolta|invece|varianti?)(?=$|[\s,;:)])/;
 const negative = /(?:^|\s)(?:без|не\s+из|не\s+содерж[а-я]*|не\s+использ[а-я]*|without|not\s+(?:made\s+)?(?:from|with)|senza|non\s+(?:con|da))(?:\s+|$)/;
 const comparison = /(?:^|\s+)(?:в отличие от|по сравнению с|похож[а-я]* на|напомина[а-я]*|как у|unlike|compared (?:to|with)|similar to|a differenza di|simile a)\s+/;
-const mix = /смес[а-я]+|смешива[а-я]+|с добавлени[а-я]+|mix(?:ed|ture)?|blend|miscela|misto|mista|mescolat[oa]/;
+const mix = /смес[а-я]+|смеш(?:ива|ан)[а-я]+|с добавлени[а-я]+|mix(?:ed|ture)?|blend|miscela|misto|mista|mescolat[oa]/;
 const whey = /сыворотк[а-я]+|whey|siero/;
 
 function typesIn(text: string): CheeseMilk[] {
@@ -41,6 +42,7 @@ function typesIn(text: string): CheeseMilk[] {
 /** Only classify explicit milk ingredients in this article's descriptive text. */
 export function detectCheeseMilk(data: { description?: string; characteristics?: string }): CheeseMilkResult {
   const evidence: CheeseMilk[][] = [];
+  const modes = new Set<CheeseMilkMode>();
   for (const field of [data.description, data.characteristics]) {
     const text = (field ?? '').toLocaleLowerCase('ru').replace(/ё/g, 'е')
       .replace(/\(\s*(?:до\s+)?\d+(?:[.,]\d+)?(?:\s*[-–—]\s*\d+(?:[.,]\d+)?)?\s*%\s*\)/g, '')
@@ -49,8 +51,15 @@ export function detectCheeseMilk(data: { description?: string; characteristics?:
       const subject = sentence.split(comparison, 1)[0];
       const mentions = Array.from(subject.matchAll(phrase));
       if (!mentions.length) {
-        if (milkWord.test(subject) && variable.test(subject) && typesIn(subject).length > 1)
+        if (milkWord.test(subject) && variable.test(subject) && typesIn(subject).length > 1) {
+          if (!negative.test(subject) && !whey.test(subject) && /(?:или|либо|or|oppure)/.test(subject)
+            && !mix.test(subject) && !/возможн|редк|допуст|иногда|optional|sometimes/.test(subject)) {
+            evidence.push(typesIn(subject));
+            modes.add('variants');
+            continue;
+          }
           return { status: 'review', types: [] };
+        }
         continue;
       }
       const fields = mentions.flatMap(match => {
@@ -63,6 +72,11 @@ export function detectCheeseMilk(data: { description?: string; characteristics?:
       const all = Array.from(new Set(fields.flat()));
       // Different species offered as alternatives are not a blend.
       const alternative = variable.test(subject) && (mentions.length !== fields.length ? all.length > 1 : typesIn(subject).length > 1);
+      if (alternative && !mix.test(subject) && !/возможн|редк|допуст|иногда|optional|sometimes/.test(subject)) {
+        evidence.push(typesIn(subject));
+        modes.add('variants');
+        continue;
+      }
       if (alternative || /вместо|instead|invece/.test(subject))
         return { status: 'review', types: [] };
       if (all.length > 1 && fields.length > 1) {
@@ -70,19 +84,27 @@ export function detectCheeseMilk(data: { description?: string; characteristics?:
           return { status: 'review', types: [] };
         evidence.push(all);
       } else evidence.push(all);
+      if (all.length > 1) modes.add(mix.test(subject) ? 'mixed' : 'unspecified');
     }
   }
   if (!evidence.length) return { status: 'unknown', types: [] };
   const main = evidence.reduce((best, types) => types.length > best.length ? types : best);
   if (evidence.some(types => types.some(type => !main.includes(type)))) return { status: 'review', types: [] };
-  return { status: 'known', types: main };
+  return { status: 'known', types: main, ...(main.length > 1
+    ? { mode: modes.size === 1 ? Array.from(modes)[0] : 'unspecified' as CheeseMilkMode } : {}) };
 }
 
-export function resolveCheeseMilk(data: Parameters<typeof detectCheeseMilk>[0] & { milkComposition?: CheeseMilkComponent[] }): CheeseMilkResult {
+export function resolveCheeseMilk(data: Parameters<typeof detectCheeseMilk>[0] & { milkComposition?: CheeseMilkComponent[]; milkMode?: CheeseMilkMode }): CheeseMilkResult {
   if (data.milkComposition?.length) {
-    return { status: 'known', types: data.milkComposition.map(item => item.type), composition: data.milkComposition };
+    const detected = detectCheeseMilk(data);
+    const inferred = detected.status === 'known' && detected.types.length === data.milkComposition.length
+      && detected.types.every(type => data.milkComposition!.some(item => item.type === type)) ? detected.mode : undefined;
+    return { status: 'known', types: data.milkComposition.map(item => item.type), composition: data.milkComposition,
+      ...(data.milkComposition.length > 1 ? { mode: data.milkMode ?? inferred ?? 'unspecified' } : {}) };
   }
-  return detectCheeseMilk(data);
+  const detected = detectCheeseMilk(data);
+  return detected.status === 'known' && detected.types.length > 1 && data.milkMode
+    ? { ...detected, mode: data.milkMode } : detected;
 }
 
 const percentageFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
@@ -93,5 +115,6 @@ export function cheeseMilkText(milkResult: CheeseMilkResult | undefined) {
   const labels = components
     .map(({ type, percentage }) => `${cheeseMilkLabels[type]}${percentage === undefined ? '' : ` ${percentageFormat.format(percentage)}%`}`)
     .join(', ');
-  return milkResult.types.length > 1 ? `смесь (${labels})` : labels;
+  return milkResult.types.length > 1
+    ? `${milkResult.mode === 'mixed' ? 'смесь' : milkResult.mode === 'variants' ? 'разные варианты' : 'состав / варианты уточняются'} (${labels})` : labels;
 }

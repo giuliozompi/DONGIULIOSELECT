@@ -141,6 +141,9 @@ Omit unsupported fields entirely. Every nonempty proposed field needs at least o
 Actively cover history, traditional origin country and region/production zone, characteristics and culinary uses
 when the supplied evidence supports them. Search all supplied pages, not just the first.
 For history include documented development and dates only when sourced; never invent a founding legend.
+For milk explicitly distinguish a mixture used together in one cheese from separate cow/goat/sheep milk variants.
+State "смесь" only when sources confirm mixing, and "отдельные варианты" when they describe alternatives.
+If this distinction is not supported, say it is unspecified rather than assuming a blend.
 For region name the traditional production zone and municipalities concisely, not the location of a seller.
 Field character limits: title 200, description 10000, country 100, region ${editorialRegionMaxLength},
 history 20000, characteristics 20000, culinaryUses 20000. Keep region preferably under 200 characters;

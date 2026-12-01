@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cheeseMilkTypes } from './editorial-cheese-milk';
+import { cheeseMilkTypes, resolveCheeseMilk } from './editorial-cheese-milk';
 
 // Stored editorial data is plain text, never trusted HTML or embed code.
 const text = (max = 4000) => z.string().trim().max(max);
@@ -90,11 +90,15 @@ export const cheeseDataSchema = z.object({
     'Повторяющиеся точки производства').optional(),
   history: text(20000).default(''), characteristics: text(20000).default(''),
   milkComposition: cheeseMilkCompositionSchema.optional(),
+  milkMode: z.enum(['mixed', 'variants', 'unspecified']).optional(),
   culinaryUses: text(20000).default(''), productionCountry: text(100).default(''),
   sources: z.array(httpUrl).max(30).default([]),
   productIds: z.array(required(100)).max(100).default([]),
   videoIds: ids.default([]), externalVideoUrls: z.array(videoUrl).max(30).default([]),
 }).strict().superRefine((data, ctx) => {
+  const detectedMilk = resolveCheeseMilk(data);
+  if (detectedMilk.status === 'known' && detectedMilk.mode === 'variants' && data.milkComposition?.some(item => item.percentage !== undefined))
+    ctx.addIssue({ code: 'custom', message: 'Для отдельных вариантов не указывайте общие доли смеси.', path: ['milkComposition'] });
   if ((data.latitude === null) !== (data.longitude === null))
     ctx.addIssue({ code: 'custom', message: 'Укажите обе координаты', path: ['latitude'] });
   if (data.status === 'ready' && (!data.history || !data.characteristics || !data.culinaryUses ||

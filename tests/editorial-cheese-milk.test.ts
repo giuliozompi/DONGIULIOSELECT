@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cheeseMilkText, detectCheeseMilk, resolveCheeseMilk } from '../shared/editorial-cheese-milk';
-import { cheeseMilkCompositionSchema } from '../shared/editorial';
+import { cheeseDataSchema, cheeseMilkCompositionSchema } from '../shared/editorial';
 
 test('recognizes explicitly described milk species in Russian and legacy language text', () => {
   for (const [description, type] of [
@@ -20,26 +20,22 @@ test('recognizes explicitly described milk species in Russian and legacy languag
 test('recognizes fixed blends with shared or repeated noun, including percentages', () => {
   for (const description of [
     'Его изготавливают из смеси овечьего (70–80%) и коровьего (20–30%) молока.',
-    'Молоко: овечье, коровье.',
     'Смесь овечьего молока и коровьего молока.',
-    'Formaggio di latte di pecora e di vacca.',
     "A mix of sheep's and cow's milk.",
   ]) {
     const result = detectCheeseMilk({ description });
-    assert.deepEqual(result, { status: 'known', types: ['sheep', 'cow'] }, description);
+    assert.deepEqual(result, { status: 'known', types: ['sheep', 'cow'], mode: 'mixed' }, description);
     assert.equal(cheeseMilkText(result), 'смесь (овечье, коровье)');
   }
   assert.deepEqual(detectCheeseMilk({ description: 'Сыр из коровьего молока с добавлением козьего молока.' }),
-    { status: 'known', types: ['cow', 'goat'] });
+    { status: 'known', types: ['cow', 'goat'], mode: 'mixed' });
 });
 
 test('does not label alternatives, optional additions or conflicting text as a fixed blend', () => {
   for (const description of [
-    'Сыр готовят из коровьего или козьего молока.',
     'Сыр изготавливают из коровьего, овечьего или смешанного молока.',
     'Сыр из коровьего молока с возможным добавлением козьего молока.',
     'Изготавливается из коровьего молока с редким добавлением овечьего или козьего.',
-    'Made with goat milk or cow milk.',
   ]) assert.deepEqual(detectCheeseMilk({ description }), { status: 'review', types: [] }, description);
   assert.deepEqual(detectCheeseMilk({ description: 'Сыр из овечьего молока.', characteristics: 'Производится из свежего коровьего молока.' }),
     { status: 'review', types: [] });
@@ -69,10 +65,44 @@ test('uses characteristics for older descriptions and ignores an explicitly hist
 test('manual milk types override text and omit unknown shares from the displayed label', () => {
   const composition = cheeseMilkCompositionSchema.parse([{ type: 'mare', percentage: 80.25 }, { type: 'donkey' }]);
   const cheese = { description: 'Сыр из овечьего молока.', milkComposition: composition };
-  assert.deepEqual(resolveCheeseMilk(cheese), { status: 'known', types: ['mare', 'donkey'], composition });
-  assert.equal(cheeseMilkText(resolveCheeseMilk(cheese)), 'смесь (кобылье 80,25%, ослиное)');
+  assert.deepEqual(resolveCheeseMilk(cheese), { status: 'known', types: ['mare', 'donkey'], composition, mode: 'unspecified' });
+  assert.equal(cheeseMilkText(resolveCheeseMilk({ ...cheese, milkMode: 'mixed' })), 'смесь (кобылье 80,25%, ослиное)');
   assert.equal(cheeseMilkText(resolveCheeseMilk({ ...cheese, milkComposition: undefined })), 'овечье');
   assert.equal(cheeseMilkText(resolveCheeseMilk({ milkComposition: [{ type: 'cow', percentage: 100 }] })), 'коровье 100%');
+});
+
+test('explicit alternatives are distinct variants, while an unqualified list is not automatically a blend', () => {
+  for (const description of ['Сыр готовят из коровьего или козьего молока.', 'Made with cow milk or goat milk.']) {
+    const result = detectCheeseMilk({ description });
+    assert.deepEqual(result, { status: 'known', types: ['cow', 'goat'], mode: 'variants' });
+    assert.equal(cheeseMilkText(result), 'разные варианты (коровье, козье)');
+  }
+  for (const description of ['Молоко: овечье, коровье.', 'Formaggio di latte di pecora e di vacca.']) {
+    const result = detectCheeseMilk({ description });
+    assert.deepEqual(result, { status: 'known', types: ['sheep', 'cow'], mode: 'unspecified' });
+    assert.ok(!cheeseMilkText(result).includes('смесь'));
+  }
+});
+
+test('operator can choose variants, a mixture or uncertainty independently of the selected species', () => {
+  const data = { milkComposition: [{ type: 'cow' as const }, { type: 'goat' as const }] };
+  assert.equal(cheeseMilkText(resolveCheeseMilk(data)), 'состав / варианты уточняются (коровье, козье)');
+  assert.equal(cheeseMilkText(resolveCheeseMilk({ ...data, milkMode: 'mixed' })), 'смесь (коровье, козье)');
+  assert.equal(cheeseMilkText(resolveCheeseMilk({ ...data, milkMode: 'variants' })), 'разные варианты (коровье, козье)');
+  const description = 'Сыр из коровьего или козьего молока.';
+  assert.equal(resolveCheeseMilk({ ...data, description }).status, 'known');
+  assert.equal(cheeseMilkText(resolveCheeseMilk({ ...data, description })), 'разные варианты (коровье, козье)');
+});
+
+test('article save preserves the selected relationship and rejects mixture shares on separate variants', () => {
+  const data = { title: 'Сыр', country: 'Италия',
+    milkComposition: [{ type: 'cow', percentage: 60 }, { type: 'goat', percentage: 40 }] };
+  assert.equal(cheeseDataSchema.safeParse({ ...data, milkMode: 'mixed' }).success, true);
+  assert.equal(cheeseDataSchema.safeParse({ ...data, milkMode: 'variants' }).success, false);
+  assert.equal(cheeseDataSchema.safeParse({ ...data, description: 'Сыр из коровьего или козьего молока.' }).success, false);
+  const parsed = cheeseDataSchema.parse({ ...data, milkMode: 'variants', milkComposition: [{ type: 'cow' }, { type: 'goat' }] });
+  assert.equal(parsed.milkMode, 'variants');
+  assert.equal(cheeseMilkText(resolveCheeseMilk(parsed)), 'разные варианты (коровье, козье)');
 });
 
 test('milk percentages reject impossible totals, invalid shares and repeated types', () => {

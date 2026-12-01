@@ -573,7 +573,7 @@ test('milk badges are computed from already published descriptions and character
   let c = await saveEditorial('cheese', { ...readyCheese(), description: 'Традиционный сыр.',
     characteristics: 'Его делают из смеси коровьего и козьего молока.' }, 'editor', undefined, database);
   c = await changePublication(c.id, c.revision, true, 'editor', database);
-  const snapshot = { status: 'known', types: ['cow', 'goat'] };
+  const snapshot = { status: 'known', types: ['cow', 'goat'], mode: 'mixed' };
   const detail = () => publicCheeseDetail(c.id, database);
   const cards = () => publicEditorialList('cheese', publicFilters, database).then(page => page.items);
   assert.deepEqual((await detail()).milk, snapshot);
@@ -588,7 +588,7 @@ test('manual milk composition is stored in the draft, replaces text only after p
   let c = await saveEditorial('cheese', { ...readyCheese(), characteristics: 'Сыр из овечьего молока.' }, 'editor', undefined, database, true);
   const auto = { status: 'known', types: ['sheep'] };
   const composition = [{ type: 'cow', percentage: 80.25 }, { type: 'goat' }];
-  const manual = { status: 'known', types: ['cow', 'goat'], composition };
+  const manual = { status: 'known', types: ['cow', 'goat'], composition, mode: 'unspecified' };
   const detail = () => publicCheeseDetail(c.id, database);
   c = await saveEditorial('cheese', { ...c.data, milkComposition: composition }, 'editor', c, database);
   assert.deepEqual((c.data as CheeseData).milkComposition, composition);
@@ -596,8 +596,14 @@ test('manual milk composition is stored in the draft, replaces text only after p
   c = await changePublication(c.id, c.revision, true, 'editor', database);
   assert.deepEqual((await detail()).milk, manual);
   assert.deepEqual((await publicCheeseMap(publicFilters, database)).items.map(item => 'milk' in item && item.milk), [manual]);
+  c = await saveEditorial('cheese', { ...c.data, milkMode: 'variants', milkComposition: [{ type: 'cow' }, { type: 'goat' }] }, 'editor', c, database);
+  assert.equal((c.data as CheeseData).milkMode, 'variants');
+  assert.deepEqual((await detail()).milk, manual, 'unpublished changes do not change the public classification');
+  c = await changePublication(c.id, c.revision, true, 'editor', database);
+  assert.equal((await detail()).milk?.status, 'known');
+  assert.deepEqual((await detail()).milk, { status: 'known', types: ['cow', 'goat'], composition: [{ type: 'cow' }, { type: 'goat' }], mode: 'variants' });
   await assert.rejects(saveEditorial('cheese', { ...c.data, milkComposition: [{ type: 'cow', percentage: 105 }] }, 'editor', c, database), /Доля молока/);
-  c = await saveEditorial('cheese', { ...c.data, milkComposition: undefined }, 'editor', c, database, true);
+  c = await saveEditorial('cheese', { ...c.data, milkComposition: undefined, milkMode: undefined }, 'editor', c, database, true);
   assert.deepEqual((await detail()).milk, auto);
 });
 
@@ -615,7 +621,7 @@ test('initial HTML describes public products, cheese and video with canonical UR
     productIds: ['catalogue-test'] }, 'editor', undefined, database);
   const c = await saveEditorial('cheese', { ...readyCheese(), title: 'Сыр <традиционный>', nameOriginal: 'Formaggio tradizionale',
     description: 'Публичное описание сыра', country: 'Италия', productionCountry: 'Россия',
-    culinaryUses: 'Используют в горячих блюдах.', milkComposition: [{ type: 'cow', percentage: 80.25 }, { type: 'goat' }],
+    culinaryUses: 'Используют в горячих блюдах.', milkMode: 'mixed', milkComposition: [{ type: 'cow', percentage: 80.25 }, { type: 'goat' }],
     productIds: ['catalogue-test'] }, 'editor', undefined, database, true);
   const videoEntry = await saveEditorial('video', { ...video(), description: 'Разговор о сыре', status: 'ready', cheeseIds: [c.id] }, 'editor', undefined, database);
   await changePublication(videoEntry.id, videoEntry.revision, true, 'editor', database);

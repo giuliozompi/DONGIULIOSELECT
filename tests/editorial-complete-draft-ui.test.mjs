@@ -347,6 +347,16 @@ test('full draft opens the editorial sheet, previews unsaved work, and saves one
     await page.wait(`document.querySelector('[data-testid="editorial-milk-summary"]')?.textContent.includes('Вид молока: не уточнён')`);
     await click('ed-milk-cow');
     await click('ed-milk-goat');
+    await page.evaluate(`(() => {
+      const select = document.querySelector('[data-testid="ed-milk-mode"]');
+      select.value = 'variants'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.wait(`document.querySelector('[data-testid="editorial-milk-summary"]').textContent.includes('разные варианты (коровье, козье)')`);
+    assert.equal(await page.evaluate(`!!document.querySelector('[data-testid="ed-milk-percentage-cow"]')`), false);
+    await page.evaluate(`(() => {
+      const select = document.querySelector('[data-testid="ed-milk-mode"]');
+      select.value = 'mixed'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
     const cowShare = '[data-testid="ed-milk-percentage-cow"]';
     const goatShare = '[data-testid="ed-milk-percentage-goat"]';
     await setInput(cowShare, '80,25');

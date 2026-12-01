@@ -848,7 +848,8 @@ export default function EditorialWorkspace({ kind }: { kind: EditorialKind }) {
                 {relations('Связанные сырные статьи', 'cheeseIds', cheeses.map(entry => ({ id: entry.id, label: entryName(entry) })))}
               </>}
               {kind === 'cheese' && <>
-                <CheeseMilkEditor value={cheeseForm.milkComposition} detected={draftMilk} disabled={saving} onChange={value => set('milkComposition', value)} />
+                <CheeseMilkEditor value={cheeseForm.milkComposition} mode={cheeseForm.milkMode} onModeChange={value => set('milkMode', value)}
+                  detected={draftMilk} disabled={saving} onChange={value => set('milkComposition', value)} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   {field('Страна происхождения', 'country', cheeseForm.country, { required: true })}
                   <div className="space-y-1.5">
